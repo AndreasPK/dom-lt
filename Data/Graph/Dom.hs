@@ -176,19 +176,21 @@ idomM = do
     link pw w
     -- Add w to the bucket of z, then take the bucket of pw and clear it,
     -- so later children of pw do not process its entries again. When z is
-    -- pw, w goes straight into the taken entries and the map is only
-    -- touched if the bucket of pw was not empty.
+    -- pw, the immediate dominator of w is pw: it is stored directly, w
+    -- enters no bucket, and the map is only touched if the bucket of pw
+    -- was not empty.
+    when (z == pw) (store domE w pw)
     bps <- state (\e ->
       let b0 = bucketE e
           clear b = e{bucketE=IM.insert pw IS.empty b}
       in if z == pw
-        then let ps = b0 ! pw
-             in if IS.null ps then ([w], e)
-                              else (w : IS.toList ps, clear b0)
+        then let taken = b0 ! pw
+             in if IS.null taken then ([], e)
+                                 else (IS.toList taken, clear b0)
         else let b1 = IM.adjust (w`IS.insert`) z b0
-                 ps = b1 ! pw
-             in if IS.null ps then ([], e{bucketE=b1})
-                              else (IS.toList ps, clear b1))
+                 taken = b1 ! pw
+             in if IS.null taken then ([], e{bucketE=b1})
+                                 else (IS.toList taken, clear b1))
     forM_ bps (\v-> do
       u <- eval v
       su <- sdnoM u
@@ -392,8 +394,6 @@ succsM :: Node -> Dom s [Node]
 succsM i = gets (IS.toList . (! i) . succE)
 predsM :: Node -> Dom s [Node]
 predsM i = gets (IS.toList . (! i) . predE)
-bucketM :: Node -> Dom s [Node]
-bucketM i = gets (IS.toList . (! i) . bucketE)
 sizeM :: Node -> Dom s Int
 sizeM = fetch sizeE
 sdnoM :: Node -> Dom s Int
