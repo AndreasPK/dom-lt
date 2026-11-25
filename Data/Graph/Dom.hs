@@ -172,16 +172,23 @@ idomM = do
       when (su < sw)
         (store sdnoE w su))
     z <- ndfsM =<< sdnoM w
-    modify(\e->e{bucketE=IM.adjust
-                      (w`IS.insert`)
-                      z (bucketE e)})
     pw <- parentM w
     link pw w
-    bps <- bucketM pw
-    -- leave keys in place, only dropping values to allow
-    -- future map adjustments with `adjust`.
-    modify(\e->e{bucketE=IM.insert pw IS.empty (bucketE e)})
-
+    -- Add w to the bucket of z, then take the bucket of pw and clear it,
+    -- so later children of pw do not process its entries again. When z is
+    -- pw, w goes straight into the taken entries and the map is only
+    -- touched if the bucket of pw was not empty.
+    bps <- state (\e ->
+      let b0 = bucketE e
+          clear b = e{bucketE=IM.insert pw IS.empty b}
+      in if z == pw
+        then let ps = b0 ! pw
+             in if IS.null ps then ([w], e)
+                              else (w : IS.toList ps, clear b0)
+        else let b1 = IM.adjust (w`IS.insert`) z b0
+                 ps = b1 ! pw
+             in if IS.null ps then ([], e{bucketE=b1})
+                              else (IS.toList ps, clear b1))
     forM_ bps (\v-> do
       u <- eval v
       su <- sdnoM u
@@ -593,6 +600,8 @@ gets :: (s -> a) -> S z s a
 gets f = S (\k s -> k (f s) s)
 -- set :: s -> S z s ()
 -- set s = S (\k _ -> k () s)
+state :: (s -> (a, s)) -> S z s a
+state f = S (\k s -> case f s of (a, s') -> k a s')
 modify :: (s -> s) -> S z s ()
 modify f = S (\k -> k () . f)
 -- runS :: S z s a -> s -> ST z (a, s)
