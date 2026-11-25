@@ -70,6 +70,8 @@ import Data.Array.Base
   (unsafeNewArray_
   ,unsafeWrite,unsafeRead)
 
+import GHC.Exts (oneShot)
+
 -----------------------------------------------------------------------------
 
 type Node       = Int
@@ -560,22 +562,41 @@ collectI (<>) f g
 
 -- Nothing better than reinvinting the state monad.
 newtype S z s a = S {unS :: forall o. (a -> s -> ST z o) -> s -> ST z o}
+
+-- | The one-shot trick of GHC's own state monads (Note [The one-shot state
+-- monad trick] in GHC.Utils.Monad): every action is built with 'mkS', which
+-- marks the continuation and state lambdas as one-shot, so that a function
+-- returning an action is eta-expanded over them.
+mkS :: (forall o. (a -> s -> ST z o) -> s -> ST z o) -> S z s a
+mkS m = S (oneShot (\k -> oneShot (\s -> m k s)))
+{-# INLINE mkS #-}
+
+-- The methods are written out and marked INLINE: with @(<*>) = ap@ and the
+-- default @(>>)@ the one-shot lambdas made things slower, because '<*>'
+-- was then called as a function once per node.
 instance Functor (S z s) where
-  fmap f (S g) = S (\k -> g (k . f))
+  fmap f (S g) = mkS (\k -> g (k . f))
 instance Monad (S z s) where
   return = pure
-  S g >>= f = S (\k -> g (\a -> unS (f a) k))
+  S g >>= f = mkS (\k -> g (\a -> unS (f a) k))
+  {-# INLINE (>>=) #-}
+  (>>) = (*>)
+  {-# INLINE (>>) #-}
 instance Applicative (S z s) where
-  pure a = S (\k -> k a)
-  (<*>) = ap
+  pure a = mkS (\k -> k a)
+  {-# INLINE pure #-}
+  S f <*> S g = mkS (\k -> f (\h -> g (\a -> k (h a))))
+  {-# INLINE (<*>) #-}
+  S g *> S h = mkS (\k -> g (\_ -> h k))
+  {-# INLINE (*>) #-}
 -- get :: S z s s
 -- get = S (\k s -> k s s)
 gets :: (s -> a) -> S z s a
-gets f = S (\k s -> k (f s) s)
+gets f = mkS (\k s -> k (f s) s)
 -- set :: s -> S z s ()
 -- set s = S (\k _ -> k () s)
 state :: (s -> (a, s)) -> S z s a
-state f = S (\k s -> case f s of (a, s') -> k a s')
+state f = mkS (\k s -> case f s of (a, s') -> k a s')
 -- runS :: S z s a -> s -> ST z (a, s)
 -- runS (S g) = g (\a s -> return (a,s))
 evalS :: S z s a -> s -> ST z a
@@ -583,7 +604,7 @@ evalS (S g) = g ((return .) . const)
 -- execS :: S z s a -> s -> ST z s
 -- execS (S g) = g ((return .) . flip const)
 st :: ST z a -> S z s a
-st m = S (\k s-> do
+st m = mkS (\k s-> do
   a <- m
   k a s)
 store :: (MArray (A z) a (ST z))
