@@ -54,7 +54,7 @@ tests =
   TestList $
     map TestCase
       [dom0, dom1, pdom0, pdom1, ipdom0, ipdom1, dom_t_g0, dom_t_g1, dom_pt_g0, dom_pt_g1,
-       dom_T2_g3, generated]
+       dom_T2_g3, generated, idom_keyless, idom_unreachable, idom_root_only]
 
 g0_rooted, g1_rooted :: Rooted
 g0_rooted = (1,g0)
@@ -111,6 +111,23 @@ dom_T2_g3 = assertEqual "dom #2"
               [(99,[0])]
               ( filter (\x -> fst x == 99) $ dom g3)
 
+-- A successor need not have a key in the map: it is a node without
+-- successors.
+idom_keyless :: Assertion
+idom_keyless = assertEqual "idom, successors without keys"
+                [(1,1),(2,1),(3,1),(4,2)]
+                (sort (idom (1, fromEdges [(1,2),(1,3),(2,4)])))
+
+-- Nodes the root does not reach are left out, also when they have edges
+-- into the part it reaches.
+idom_unreachable :: Assertion
+idom_unreachable = assertEqual "idom, unreachable nodes"
+                    [(1,1),(2,1)]
+                    (sort (idom (1, fromAdj [(1,[2]),(2,[]),(3,[2]),(4,[3,1])])))
+
+idom_root_only :: Assertion
+idom_root_only = assertEqual "idom, root without a key" [(7,7)] (idom (7, fromAdj []))
+
 -----------------------------------------------------------------------------
 -- Generated graphs, compared with a naive computation.
 
@@ -135,15 +152,16 @@ rands :: Int -> [Int]
 rands = map (\s -> (s `shiftR` 33) .&. 0x3fffffff) . drop 1
       . iterate (\s -> s * 6364136223846793005 + 1442695040888963407)
 
--- | The k-th generated graph: up to 24 nodes, each with a key in the map.
+-- | The k-th generated graph: up to 24 nodes.
 --
 -- Three shapes: random edges only (part of the graph is unreachable), a
 -- spanning tree plus random edges (everything is reachable, as in a control
 -- flow graph), and a star plus random edges. The nodes are named 0..n-1,
--- 1..n, or with gaps between the names.
+-- 1..n, or with gaps between the names. Every second graph has no keys for
+-- the nodes without successors.
 genGraph :: Int -> Rooted
 genGraph k = case rands k of
-  a : b : c : d : e : f : rs ->
+  a : b : c : d : e : f : h : rs ->
     let n = 1 + a `mod` 24
         m = c `mod` (3 * n + 1)
         (ts, rs') = splitAt (n - 1) rs
@@ -159,13 +177,13 @@ genGraph k = case rands k of
         g = IM.fromListWith IS.union
               (  [ (rename v, IS.empty) | v <- [0 .. n - 1] ]
               ++ [ (rename v, IS.singleton (rename w)) | (v, w) <- tree ++ extra ])
-    in (rename 0, g)
+    in (rename 0, if even h then g else IM.filter (not . IS.null) g)
   _ -> error "genGraph: rands is infinite"
   where
     pairs (x : y : zs) = (x, y) : pairs zs
     pairs _ = []
 
--- | The graph with every edge turned around, on the same nodes.
+-- | The graph with every edge turned around.
 reversed :: Graph -> Graph
 reversed g = IM.fromListWith IS.union
   (  [ (v, IS.empty) | v <- IM.keys g ]
