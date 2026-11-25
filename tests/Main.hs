@@ -10,6 +10,12 @@ import Data.Graph.Dom as G
 import Data.Tree
 import System.Exit
 
+import Control.Monad (forM_)
+import Data.Bits (shiftR, (.&.))
+import qualified Data.IntMap as IM
+import qualified Data.IntSet as IS
+import Data.List (sort)
+
 import Test.HUnit hiding (Node,Path)
 
 g0 :: Graph
@@ -48,7 +54,7 @@ tests =
   TestList $
     map TestCase
       [dom0, dom1, pdom0, pdom1, ipdom0, ipdom1, dom_t_g0, dom_t_g1, dom_pt_g0, dom_pt_g1,
-       dom_T2_g3]
+       dom_T2_g3, generated]
 
 g0_rooted, g1_rooted :: Rooted
 g0_rooted = (1,g0)
@@ -70,9 +76,10 @@ pdom1 = assertEqual "pdom g1"
         []
         (pdom g1_rooted)
 
+-- The order of the pairs is not part of the interface.
 ipdom0 = assertEqual "ipdom g0"
-          [(10,7),(8,9),(9,1),(7,8),(6,7),(5,7),(4,7),(3,4),(2,3),(1,1)]
-          (ipdom g0_rooted)
+          (sort [(10,7),(8,9),(9,1),(7,8),(6,7),(5,7),(4,7),(3,4),(2,3),(1,1)])
+          (sort (ipdom g0_rooted))
 
 ipdom1 = assertEqual "ipdom g1"
           [(0,0)]
@@ -104,6 +111,94 @@ dom_T2_g3 = assertEqual "dom #2"
               [(99,[0])]
               ( filter (\x -> fst x == 99) $ dom g3)
 
+-----------------------------------------------------------------------------
+-- Generated graphs, compared with a naive computation.
+
+-- | Dominators and post-dominators of 'generatedCount' generated graphs
+-- agree with 'naive'.
+generated :: Assertion
+generated = forM_ [1 .. generatedCount] $ \k -> do
+  let rg@(r, g) = genGraph k
+      rest = sort . filter ((/= r) . fst)
+      name what = what ++ " of generated graph " ++ show k ++ ": " ++ show (r, toAdj g)
+  assertEqual (name "idom") (naive rg) (rest (idom rg))
+  assertEqual (name "ipdom") (naive (r, reversed g)) (rest (ipdom rg))
+  assertEqual (name "domTree") (naive rg) (sort (parents (domTree rg)))
+  assertEqual (name "pdomTree") (naive (r, reversed g)) (sort (parents (pdomTree rg)))
+
+generatedCount :: Int
+generatedCount = 3000
+
+-- | Pseudo-random numbers below 2^30 from a seed. Written out here so that
+-- the test suite needs no further package.
+rands :: Int -> [Int]
+rands = map (\s -> (s `shiftR` 33) .&. 0x3fffffff) . drop 1
+      . iterate (\s -> s * 6364136223846793005 + 1442695040888963407)
+
+-- | The k-th generated graph: up to 24 nodes, each with a key in the map.
+--
+-- Three shapes: random edges only (part of the graph is unreachable), a
+-- spanning tree plus random edges (everything is reachable, as in a control
+-- flow graph), and a star plus random edges. The nodes are named 0..n-1,
+-- 1..n, or with gaps between the names.
+genGraph :: Int -> Rooted
+genGraph k = case rands k of
+  a : b : c : d : e : f : rs ->
+    let n = 1 + a `mod` 24
+        m = c `mod` (3 * n + 1)
+        (ts, rs') = splitAt (n - 1) rs
+        tree = case b `mod` 3 of
+          0 -> []
+          1 -> [ (t `mod` i, i) | (t, i) <- zip ts [1 ..] ]
+          _ -> [ (0, i) | i <- [1 .. n - 1] ]
+        extra = take m (pairs (map (`mod` n) rs'))
+        rename = case d `mod` 3 of
+          0 -> id
+          1 -> (+ 1)
+          _ -> \v -> v * (2 + e `mod` 6) + f `mod` 1000
+        g = IM.fromListWith IS.union
+              (  [ (rename v, IS.empty) | v <- [0 .. n - 1] ]
+              ++ [ (rename v, IS.singleton (rename w)) | (v, w) <- tree ++ extra ])
+    in (rename 0, g)
+  _ -> error "genGraph: rands is infinite"
+  where
+    pairs (x : y : zs) = (x, y) : pairs zs
+    pairs _ = []
+
+-- | The graph with every edge turned around, on the same nodes.
+reversed :: Graph -> Graph
+reversed g = IM.fromListWith IS.union
+  (  [ (v, IS.empty) | v <- IM.keys g ]
+  ++ [ (w, IS.singleton v) | (v, ws) <- IM.toList g, w <- IS.toList ws ])
+
+-- | Immediate dominators of the nodes reachable from the root, the root
+-- left out, sorted. Computed by iterating the dominator sets to their fixed
+-- point; slow, and simple enough to be trusted.
+naive :: Rooted -> [(Node, Node)]
+naive (r, g) = [ (v, idomOf v) | v <- IS.toList reach, v /= r ]
+  where
+    succs v = IM.findWithDefault IS.empty v g
+    reach = go IS.empty [r]
+    go s [] = s
+    go s (x : xs)
+      | IS.member x s = go s xs
+      | otherwise = go (IS.insert x s) (IS.toList (succs x) ++ xs)
+    preds v = [ u | u <- IS.toList reach, IS.member v (succs u) ]
+    start = IM.fromList
+      [ (v, if v == r then IS.singleton r else reach) | v <- IS.toList reach ]
+    step d = IM.mapWithKey
+      (\v s -> if v == r then s
+               else IS.insert v (foldr1 IS.intersection [ d IM.! u | u <- preds v ]))
+      d
+    fixed d = let d' = step d in if d' == d then d else fixed d'
+    doms = fixed start
+    -- The strict dominators of v form a chain; the immediate one is the
+    -- one that all the others dominate.
+    idomOf v =
+      let sd = IS.delete v (doms IM.! v)
+      in case [ u | u <- IS.toList sd, IS.size (doms IM.! u) == IS.size sd ] of
+           u : _ -> u
+           [] -> error ("naive: no immediate dominator for " ++ show v)
 
 -- applyDomFunctions :: Rooted
 --                   -> ([(Node, Path)], [(Node, Path)], [(Node, Node)], [(Node, Node)], Tree Node, Tree Node)
