@@ -15,7 +15,12 @@
 -}
 module Data.Graph.Dom.SemiNCA (idom, ipdom, domTree, pdomTree, dom, pdom, pddfs, rpddfs) where
 
-import Data.Graph.Dom (Rooted, Node, Path, Graph, asTree, fromEdges, ancestors)
+import Data.Graph.Dom.Shared
+  ( Node, Path, Graph, Rooted
+  , predG
+  , Edges(..), DFS(..), dfsNum
+  , domTreeOf, domOf, rpddfsOf, pddfsOf
+  )
 import Data.Tree (Tree, levels)
 import Data.Tuple (swap)
 
@@ -45,37 +50,31 @@ ipdom :: Rooted -> [(Node,Node)]
 ipdom (r,g) = runST (snca (r, predG g))
 
 -----------------------------------------------------------------------------
--- The rest of the dominator interface, defined as in "Data.Graph.Dom".
+-- The rest of the dominator interface, shared via "Data.Graph.Dom.Shared".
 
 -- | /Dominator tree/. Same contract as 'Data.Graph.Dom.domTree'.
 domTree :: Rooted -> Tree Node
-domTree a@(r,_) =
-  let is = filter ((/=r).fst) (idom a)
-      tg = fromEdges (fmap swap is)
-  in asTree (r,tg)
+domTree = domTreeOf idom
 
 -- | /Post-dominator tree/. Same contract as 'Data.Graph.Dom.pdomTree'.
 pdomTree :: Rooted -> Tree Node
-pdomTree a@(r,_) =
-  let is = filter ((/=r).fst) (ipdom a)
-      tg = fromEdges (fmap swap is)
-  in asTree (r,tg)
+pdomTree = domTreeOf ipdom
 
 -- | /Dominators/. Same contract as 'Data.Graph.Dom.dom'.
 dom :: Rooted -> [(Node, Path)]
-dom = ancestors . domTree
+dom = domOf idom
 
 -- | /Post-dominators/. Same contract as 'Data.Graph.Dom.pdom'.
 pdom :: Rooted -> [(Node, Path)]
-pdom = ancestors . pdomTree
+pdom = domOf ipdom
 
 -- | /Post-dominated depth-first search/. Same contract as 'Data.Graph.Dom.pddfs'.
 pddfs :: Rooted -> [Node]
-pddfs = reverse . rpddfs
+pddfs = pddfsOf ipdom
 
 -- | /Reverse post-dominated depth-first search/. Same contract as 'Data.Graph.Dom.rpddfs'.
 rpddfs :: Rooted -> [Node]
-rpddfs = concat . levels . pdomTree
+rpddfs = rpddfsOf ipdom
 
 -----------------------------------------------------------------------------
 
@@ -208,42 +207,4 @@ snca rg = do
 
 -----------------------------------------------------------------------------
 
--- | Edges between reachable nodes as depth-first numbers: target, source.
-data Edges = ENil | ECons {-# UNPACK #-}!Int {-# UNPACK #-}!Int !Edges
-
--- | State of the numbering search.
-data DFS = DFS
-  {-# UNPACK #-}!Int  -- nodes numbered so far
-  !(IntMap Int)       -- node -> its number
-  ![Node]             -- the numbered nodes, last one first
-  ![Int]              -- their parents' numbers, same order
-  !Edges              -- the edges seen so far
-  {-# UNPACK #-}!Int  -- and how many
-
--- | Number the nodes reachable from the root in depth-first preorder,
--- starting at 1. Nodes the root does not reach get no number.
-dfsNum :: Rooted -> DFS
-dfsNum (r,g) = visit (DFS 0 IM.empty [] [] ENil 0) 0 r
-  where
-    visit (DFS n num vs ps es ne) p v =
-      let !i = n+1
-      in IS.foldl' (edge i)
-                   (DFS i (IM.insert v i num) (v:vs) (p:ps) es ne)
-                   (IM.findWithDefault IS.empty v g)
-    edge !i s@(DFS n num vs ps es ne) w =
-      case IM.lookup w num of
-        Just j  -> DFS n num vs ps (ECons j i es) (ne+1)
-        Nothing -> case visit s i w of
-          DFS n2 num2 vs2 ps2 es2 ne2 ->
-            DFS n2 num2 vs2 ps2 (ECons (n+1) i es2) (ne2+1)
-
------------------------------------------------------------------------------
-
-predG :: Graph -> Graph
-predG g = IM.unionWith IS.union (go g) g0
-  where g0 = fmap (const IS.empty) g
-        go = IM.foldrWithKey (\i a m ->
-                L.foldl' (\m' p -> IM.insertWith IS.union p
-                                      (IS.singleton i) m')
-                        m
-                       (IS.toList a)) IM.empty
+-- predG comes from Data.Graph.Dom.Shared.

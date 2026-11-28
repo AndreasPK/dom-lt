@@ -15,7 +15,13 @@
 -}
 module Data.Graph.Dom.CHKIterative (idom, ipdom, domTree, pdomTree, dom, pdom, pddfs, rpddfs) where
 
-import Data.Graph.Dom (Rooted, Node, Path, Graph, asTree, fromEdges, ancestors)
+-- CHKIterative keeps its own DFS (with the Fin list), so it is not imported.
+import Data.Graph.Dom.Shared
+  ( Node, Path, Graph, Rooted
+  , predG
+  , Edges(..)
+  , domTreeOf, domOf, rpddfsOf, pddfsOf
+  )
 import Data.Tree (Tree, levels)
 import Data.Tuple (swap)
 
@@ -37,44 +43,36 @@ ipdom :: Rooted -> [(Node,Node)]
 ipdom (r,g) = runST (idomST (r, predG g))
 
 -----------------------------------------------------------------------------
--- The rest of the dominator interface, defined as in "Data.Graph.Dom".
+-- The rest of the dominator interface, shared via "Data.Graph.Dom.Shared".
 
 -- | /Dominator tree/. Same contract as 'Data.Graph.Dom.domTree'.
 domTree :: Rooted -> Tree Node
-domTree a@(r,_) =
-  let is = filter ((/=r).fst) (idom a)
-      tg = fromEdges (fmap swap is)
-  in asTree (r,tg)
+domTree = domTreeOf idom
 
 -- | /Post-dominator tree/. Same contract as 'Data.Graph.Dom.pdomTree'.
 pdomTree :: Rooted -> Tree Node
-pdomTree a@(r,_) =
-  let is = filter ((/=r).fst) (ipdom a)
-      tg = fromEdges (fmap swap is)
-  in asTree (r,tg)
+pdomTree = domTreeOf ipdom
 
 -- | /Dominators/. Same contract as 'Data.Graph.Dom.dom'.
 dom :: Rooted -> [(Node, Path)]
-dom = ancestors . domTree
+dom = domOf idom
 
 -- | /Post-dominators/. Same contract as 'Data.Graph.Dom.pdom'.
 pdom :: Rooted -> [(Node, Path)]
-pdom = ancestors . pdomTree
+pdom = domOf ipdom
 
 -- | /Post-dominated depth-first search/. Same contract as 'Data.Graph.Dom.pddfs'.
 pddfs :: Rooted -> [Node]
-pddfs = reverse . rpddfs
+pddfs = pddfsOf ipdom
 
 -- | /Reverse post-dominated depth-first search/. Same contract as 'Data.Graph.Dom.rpddfs'.
 rpddfs :: Rooted -> [Node]
-rpddfs = concat . levels . pdomTree
+rpddfs = rpddfsOf ipdom
 
 -----------------------------------------------------------------------------
 
--- | Edges between reachable nodes as preorder numbers: target, source.
-data Edges = ENil | ECons {-# UNPACK #-}!Int {-# UNPACK #-}!Int !Edges
-
 -- | Finished nodes, last one first: preorder number and the node itself.
+-- (Edges comes from Data.Graph.Dom.Shared.)
 data Fin = FNil | FCons {-# UNPACK #-}!Int {-# UNPACK #-}!Node !Fin
 
 -- | State of the search.
@@ -215,12 +213,4 @@ wr :: Arr s -> Int -> Int -> ST s ()
 wr = unsafeWrite
 {-# INLINE wr #-}
 
--- | The graph with every edge reversed. Every key of the graph stays a key.
-predG :: Graph -> Graph
-predG g = IM.unionWith IS.union (go g) g0
-  where g0 = fmap (const IS.empty) g
-        go = IM.foldrWithKey (\i a m ->
-                IS.foldl' (\m' p -> IM.insertWith IS.union p
-                                                  (IS.singleton i) m')
-                          m a)
-             IM.empty
+-- predG comes from Data.Graph.Dom.Shared.

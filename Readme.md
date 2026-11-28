@@ -8,7 +8,7 @@ Contains three dominator implementations:
 
 ## The Lengauer-Tarjan graph dominators algorithm
 
-Has the best upper bounder, but typically slower than the alternatives.
+Has the best upper bound, but graphs rarely hit the worst case, making it typically slower than the alternatives.
 
 ## CHK-Iterative/SemiNCA dominator algorithm
 
@@ -19,6 +19,6 @@ The SEMI-NCA dominator algorithm is used by LLVM and typically the fastest one.
 
 ## Other alternatives
 
-The `fgl` package also contains a Semi-NCA implementation. However in my benchmarks
+The `fgl` package also contains a CHK-Iterative implementation. However in my benchmarks
 it was about 10-20x **slower** than the version I looked at locally, hence my including
 of this alternative in this package.

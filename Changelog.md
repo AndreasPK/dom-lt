@@ -2,8 +2,11 @@
 
   - Fixed: A graph with a node that only appears as successor in an edge could
     cause an out of bounds write.
+  - Fixed: Quadratic blowup on wide graphs.
   - The lt dominator analysis was heavily optimized, resulting in speedups of 3-5x.
   - The order in which results are returned for `idom` and `ipdom` changed.
+  - Added more dominator variants in new modules `Data.Graph.Dom.SemiNCA` and `Data.Graph.Dom.CHKIterative`.
+  - Raise support window to 7.10.3. I tried but installing 7.10 via ghcup segfaulted repeatedly.
 
 ## Changes in version 0.2.4
 

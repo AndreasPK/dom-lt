@@ -26,6 +26,7 @@ tested-with:
 
 Extra-Source-Files:
   Changelog.md
+  benchmarks/ghc_cfgs.gz
 
 source-repository head
   type: git
@@ -47,12 +48,13 @@ library
 
   default-extensions: RankNTypes
   build-depends:
-      -- base version for ghc-7.10.3
-      base >= 4.8.2 && < 5
+      -- base version for ghc-8.10
+      base >= 4.14 && < 5
     , array
     , containers >= 0.6 && < 0.9
   exposed-modules:
     Data.Graph.Dom,
+    Data.Graph.Dom.Shared,
     Data.Graph.Dom.Internal,
     Data.Graph.Dom.SemiNCA,
     Data.Graph.Dom.CHKIterative
