@@ -1,5 +1,5 @@
 {-# LANGUAGE CPP #-}
-{-# LANGUAGE RankNTypes, BangPatterns, FlexibleContexts #-}
+{-# LANGUAGE RankNTypes, BangPatterns, FlexibleContexts, NamedFieldPuns #-}
 
 #if __GLASGOW_HASKELL__ >= 800
 {-# LANGUAGE Strict #-}
@@ -75,6 +75,8 @@ import GHC.Exts (oneShot)
 -----------------------------------------------------------------------------
 
 type Node       = Int
+-- | Dense node numbers after dfs renumbering
+type DNode      = Int
 type Path       = [Node]
 type Edge       = (Node,Node)
 type Graph      = IntMap IntSet
@@ -115,11 +117,6 @@ pdomTree a@(r,_) =
 -- This Complexity bound assumes /O(1)/ indexing. Since we're
 -- using @IntMap@, it has an additional /lg |V|/ factor
 -- somewhere in there. I'm not sure where.
---
--- The result has a pair @(node, immediate dominator)@ for every node the
--- root reaches, and @(root, root)@ for the root. The order of the pairs is
--- not specified. A successor without a key in the map is a node without
--- successors.
 idom :: Rooted -> [(Node,Node)]
 idom rg = runST (evalS idomM =<< initEnv rg)
 
@@ -142,23 +139,31 @@ rpddfs = concat . levels . pdomTree
 
 type Dom s a = S s (Env s) a
 type NodeMap a  = IntMap a
--- Inside the algorithm a node is its depth-first number (1 is the root,
--- 0 is "no node"). 'rnE' maps these numbers back to the caller's nodes.
+-- Inside the main algorithm (idomM) a node is its depth-first number
+-- with 1 being the root and 0 as "no node".
+-- 'rnE' maps these numbers back to the caller's nodes.
 data Env s = Env
-  {bucketE    :: !Graph
+  -- | Buckets as a cursor variant.
+  --   head[z] = v_0 /= 0  =>  v_0 is the first node in bucket z
+  --   head[z] = 0         =>  bucket z is empty
+  --   next[v_i] = v_j /= 0 =>  v_j is the node after v_i in v_i's bucket
+  --   next[v_i] = 0        =>  v_i is the last node of its bucket; the walk ends
+  -- A node is in at most one bucket at a time, so one next-slot per node suffices.
+  {bucketHeadE :: {-# UNPACK #-}!(Arr s DNode)
+  ,bucketNextE :: {-# UNPACK #-}!(Arr s DNode)
   ,dfsE       :: {-# UNPACK #-}!Int -- ^ number of reachable nodes
-  ,zeroE      :: {-# UNPACK #-}!Node
-  ,labelE     :: {-# UNPACK #-}!(Arr s Node)
-  ,parentE    :: {-# UNPACK #-}!(Arr s Node)
-  ,ancestorE  :: {-# UNPACK #-}!(Arr s Node)
-  ,childE     :: {-# UNPACK #-}!(Arr s Node)
-  ,sdnoE      :: {-# UNPACK #-}!(Arr s Int)
+  ,zeroE      :: {-# UNPACK #-}!DNode
+  ,labelE     :: {-# UNPACK #-}!(Arr s DNode)
+  ,parentE    :: {-# UNPACK #-}!(Arr s DNode)
+  ,ancestorE  :: {-# UNPACK #-}!(Arr s DNode)
+  ,childE     :: {-# UNPACK #-}!(Arr s DNode)
+  ,sdnoE      :: {-# UNPACK #-}!(Arr s DNode)
   ,sizeE      :: {-# UNPACK #-}!(Arr s Int)
-  ,domE       :: {-# UNPACK #-}!(Arr s Node)
-  -- | Predecessors: those of node w are
+  ,domE       :: {-# UNPACK #-}!(Arr s DNode)
+  -- | Predecessors CSR encoded: those of node w are
   -- @predArrE[predStartE[w] .. predStartE[w+1]-1]@.
   ,predStartE :: {-# UNPACK #-}!(Arr s Int)
-  ,predArrE   :: {-# UNPACK #-}!(Arr s Node)
+  ,predArrE   :: {-# UNPACK #-}!(Arr s DNode)
   ,rnE        :: {-# UNPACK #-}!(Arr s Node)}
 
 -----------------------------------------------------------------------------
@@ -173,45 +178,44 @@ idomM = do
       su <- sdnoM u
       when (su < sw)
         (store sdnoE w su))
-    z <- sdnoM w
+    sdom_w <- sdnoM w
     pw <- parentM w
     link pw w
-    -- Add w to the bucket of z, then take the bucket of pw and clear it,
-    -- so later children of pw do not process its entries again. When z is
-    -- pw, the immediate dominator of w is pw: it is stored directly, w
-    -- enters no bucket, and the map is only touched if the bucket of pw
-    -- was not empty.
-    when (z == pw) (store domE w pw)
-    bps <- state (\e ->
-      let b0 = bucketE e
-          clear b = e{bucketE=IM.insert pw IS.empty b}
-      in if z == pw
-        then let taken = b0 ! pw
-             in if IS.null taken then ([], e)
-                                 else (IS.toList taken, clear b0)
-        else let b1 = IM.adjust (w`IS.insert`) z b0
-                 taken = b1 ! pw
-             in if IS.null taken then ([], e{bucketE=b1})
-                                 else (IS.toList taken, clear b1))
-    forM_ bps (\v-> do
-      u <- eval v
-      su <- sdnoM u
-      sv <- sdnoM v
-      let dv = case su < sv of
-                True-> u
-                False-> pw
-      store domE v dv))
+    -- If sdom w = parent w then idom = sdom (theorem 2) and we store that
+    -- right away skipping the bucket.
+    if sdom_w == pw
+      then store domE w pw
+      -- add w to bucket[sdom_w]
+      else do
+        h <- fetch bucketHeadE sdom_w
+        store bucketNextE w h
+        store bucketHeadE sdom_w w
+    -- take the bucket of pw and clear it
+    v0 <- fetch bucketHeadE pw
+    when (v0 /= 0) (store bucketHeadE pw 0)
+    let drain v = when (v /= 0) (do
+          u <- eval v
+          su <- sdnoM u
+          sv <- sdnoM v
+          let dv = case su < sv of
+                    True-> u
+                    False-> pw
+          store domE v dv
+          drain =<< fetch bucketNextE v)
+    drain v0
+    )
+
   forM_ [2..n] (\w-> do
-    z <- sdnoM w
+    sdom_w <- sdnoM w
     dw <- domM w
-    when (dw /= z)
+    when (dw /= sdom_w)
       (do ddw <- domM dw
           store domE w ddw))
   fromEnv
 
 -----------------------------------------------------------------------------
 
-eval :: Node -> Dom s Node
+eval :: DNode -> Dom s DNode
 eval v = do
   n0 <- zeroM
   a  <- ancestorM v
@@ -228,7 +232,7 @@ eval v = do
         True-> return l
         False-> return la
 
-compress :: Node -> Dom s ()
+compress :: DNode -> Dom s ()
 compress v = do
   n0  <- zeroM
   a   <- ancestorM v
@@ -247,7 +251,7 @@ compress v = do
 
 -----------------------------------------------------------------------------
 
-link :: Node -> Node -> Dom s ()
+link :: DNode -> DNode -> Dom s ()
 link v w = do
   n0  <- zeroM
   lw  <- labelM w
@@ -290,50 +294,68 @@ link v w = do
                 return cv
 
 -----------------------------------------------------------------------------
+-- DFS based node renumbering.
 
--- | Edges between reachable nodes as depth-first numbers: target, source.
-data Edges = ENil | ECons {-# UNPACK #-}!Int {-# UNPACK #-}!Int !Edges
+-- | Edges between reachable nodes as depth-first numbers.
+data Edges = ENil | ECons
+  { e_target :: {-# UNPACK #-}!DNode  -- ^ target
+  , e_src    :: {-# UNPACK #-}!DNode  -- ^ source
+  , e_es     :: !Edges               -- ^ the edges seen so far
+  }
 
 -- | State of the numbering search.
 data DFS = DFS
-  {-# UNPACK #-}!Int  -- nodes numbered so far
-  !(NodeMap Int)      -- node -> its number
-  ![Node]             -- the numbered nodes, last one first
-  ![Int]              -- their parents' numbers, same order
-  !Edges              -- the edges seen so far
-  {-# UNPACK #-}!Int  -- and how many
+  { dfs_n        :: {-# UNPACK #-}!Int     -- nodes numbered so far
+  , dfs_mapping  :: !(NodeMap DNode)       -- node -> its number
+  , dfs_numbered :: ![Node]                -- the numbered nodes, last one first
+  , dfs_parents  :: ![DNode]               -- their parents' numbers, same order
+  , dfs_edges    :: !Edges                 -- the edges seen so far
+  , dfs_edge_count :: {-# UNPACK #-}!Int     -- how many edges so far
+  }
 
--- | Number the nodes reachable from the root in depth-first preorder,
--- starting at 1. Nodes the root does not reach get no number, so the graph
--- needs no pruning and no renaming beforehand.
+-- | This is part one in the paper.
+--
+-- * Number the nodes reachable from the root in depth-first preorder
+-- * Create a spanning tree by recording the node through which a node
+--   was reached first.
+-- * DFS implicitly disards unreachable nodes
+--
+-- We start nodes at index 1, as 0 is used as a placeholder later on.
 dfsNum :: Rooted -> DFS
-dfsNum (r,g) = visit (DFS 0 mempty [] [] ENil 0) 0 r
+dfsNum (r,g) = visit (DFS { dfs_n = 0, dfs_mapping = mempty, dfs_numbered = [], dfs_parents = [], dfs_edges = ENil, dfs_edge_count = 0 }) 0 r
   where
-    visit (DFS n num vs ps es ne) p v =
-      let !i = n+1
+    visit d p v =
+      let !i = dfs_n d + 1
       in IS.foldl' (edge i)
-                   (DFS i (IM.insert v i num) (v:vs) (p:ps) es ne)
+                   d{ dfs_n        = i
+                    , dfs_mapping  = IM.insert v i (dfs_mapping d)
+                    , dfs_numbered = v : dfs_numbered d
+                    , dfs_parents  = p : dfs_parents d }
                    (g ! v)
-    edge !i s@(DFS n num vs ps es ne) w =
-      case IM.lookup w num of
-        Just j  -> DFS n num vs ps (ECons j i es) (ne+1)
-        Nothing -> case visit s i w of
-          DFS n2 num2 vs2 ps2 es2 ne2 ->
-            DFS n2 num2 vs2 ps2 (ECons (n+1) i es2) (ne2+1)
+    edge !i d w =
+      case IM.lookup w (dfs_mapping d) of
+        Just j  -> d{ dfs_edges = ECons j i (dfs_edges d)
+                    , dfs_edge_count  = dfs_edge_count d + 1 }
+        Nothing -> case visit d i w of
+          d2 -> d2{ dfs_edges = ECons (dfs_n d + 1) i (dfs_edges d2)
+                  , dfs_edge_count  = dfs_edge_count d2 + 1 }
 
 -----------------------------------------------------------------------------
 
 initEnv :: Rooted -> ST s (Env s)
 initEnv rg = do
-  let DFS n _ nodes parents0 edges ne = dfsNum rg
+  --  and edges
+  let DFS{ dfs_n        = n
+         , dfs_numbered = nodes
+         , dfs_parents  = parents0
+         , dfs_edges    = edges
+         , dfs_edge_count     = ne } = dfsNum rg
       ns        = [0..n]
       m         = n+1
 
-  let bucket = IM.fromList
-        (zip ns (repeat mempty))
-
   rna       <- newI m
   parent    <- newI m
+  -- Map DNode->Node and DNode->Parent
   let fill !i (v:vs) (p:ps) = (rna.=v) i >> (parent.=p) i >> fill (i-1) vs ps
       fill _ _ _ = return ()
   fill n nodes parents0
@@ -345,28 +367,35 @@ initEnv rg = do
   child     <- newI m
   label     <- newI m
 
-  -- Initialize all arrays
-  forM_ [0..n] (doms.=0)
-  forM_ [0..n] (\i-> (sdno.=i) i)
-  forM_ [0..n] (\i-> (label.=i) i)
-  forM_ [1..n] (size.=1)
-  forM_ [0..n] (ancestor.=0)
-  forM_ [0..n] (child.=0)
+  bhead     <- newI m
+  bnext     <- newI m
+  pstart    <- newI (m+1)
+
+  -- Initialize all arrays in one pass
+  forM_ [0..n] (\i-> do
+    (doms.=0) i
+    (sdno.=i) i
+    (label.=i) i
+    (size.=1) i
+    (ancestor.=0) i
+    (child.=0) i
+    (bhead.=0) i
+    (bnext.=0) i
+    (pstart.=0) i)
+  (pstart.=0) (n+1)
 
   (doms.=1) 1
   (size.=0) 0
 
-  -- Predecessor lists. Count the edges into each node, turn the counts
-  -- into end offsets, then fill backwards so that every offset ends up at
-  -- the start of its node's list.
-  pstart    <- newI (m+1)
+  -- Edges as CSR array: after the passes below,
+  --   pstart[target] = parr_start_offset
+  --   parr[pstart[target]+i] = ith edge source into target, i=0 for first edge.
   parr      <- newI ne
-  forM_ [0..n+1] (pstart.=0)
   let count ENil = return ()
-      count (ECons j _ es) = do
-        c <- pstart!:j
-        (pstart.=(c+1)) j
-        count es
+      count ECons{ e_target, e_es } = do
+        c <- pstart!:e_target
+        (pstart.=(c+1)) e_target
+        count e_es
   count edges
   forM_ [1..n] (\j-> do
     a <- pstart!:(j-1)
@@ -374,11 +403,11 @@ initEnv rg = do
     (pstart.=(a+b)) j)
   (pstart.=ne) (n+1)
   let place ENil = return ()
-      place (ECons j i es) = do
-        o <- pstart!:j
-        (pstart.=(o-1)) j
-        (parr.=i) (o-1)
-        place es
+      place ECons{ e_target, e_src, e_es } = do
+        o <- pstart!:e_target
+        (pstart.=(o-1)) e_target
+        (parr.=e_src) (o-1)
+        place e_es
   place edges
 
   return (Env
@@ -393,7 +422,8 @@ initEnv rg = do
     ,sizeE      = size
     ,predStartE = pstart
     ,predArrE   = parr
-    ,bucketE    = bucket
+    ,bucketHeadE = bhead
+    ,bucketNextE = bnext
     ,domE       = doms})
 
 fromEnv :: Dom s [(Node,Node)]
@@ -409,12 +439,12 @@ fromEnv = do
 
 -----------------------------------------------------------------------------
 
-zeroM :: Dom s Node
+zeroM :: Dom s DNode
 zeroM = gets zeroE
-domM :: Node -> Dom s Node
+domM :: DNode -> Dom s DNode
 domM = fetch domE
 -- | Run the action on every predecessor of the node.
-forPreds :: Node -> (Node -> Dom s ()) -> Dom s ()
+forPreds :: DNode -> (DNode -> Dom s ()) -> Dom s ()
 forPreds w f = do
   ps <- gets predStartE
   pa <- gets predArrE
@@ -425,17 +455,17 @@ forPreds w f = do
         f v
         go (j+1))
   go lo
-sizeM :: Node -> Dom s Int
+sizeM :: DNode -> Dom s Int
 sizeM = fetch sizeE
-sdnoM :: Node -> Dom s Int
+sdnoM :: DNode -> Dom s DNode
 sdnoM = fetch sdnoE
-childM :: Node -> Dom s Node
+childM :: DNode -> Dom s DNode
 childM = fetch childE
-ancestorM :: Node -> Dom s Node
+ancestorM :: DNode -> Dom s DNode
 ancestorM = fetch ancestorE
-parentM :: Node -> Dom s Node
+parentM :: DNode -> Dom s DNode
 parentM = fetch parentE
-labelM :: Node -> Dom s Node
+labelM :: DNode -> Dom s DNode
 labelM = fetch labelE
 -----------------------------------------------------------------------------
 
@@ -571,9 +601,6 @@ mkS :: (forall o. (a -> s -> ST z o) -> s -> ST z o) -> S z s a
 mkS m = S (oneShot (\k -> oneShot (\s -> m k s)))
 {-# INLINE mkS #-}
 
--- The methods are written out and marked INLINE: with @(<*>) = ap@ and the
--- default @(>>)@ the one-shot lambdas made things slower, because '<*>'
--- was then called as a function once per node.
 instance Functor (S z s) where
   fmap f (S g) = mkS (\k -> g (k . f))
 instance Monad (S z s) where

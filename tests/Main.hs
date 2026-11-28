@@ -7,16 +7,18 @@
 module Main (main) where
 
 import Data.Graph.Dom as G
+import qualified Data.Graph.Dom.SemiNCA as SemiNCA
+import qualified Data.Graph.Dom.CHKIterative as Iterative
 import Data.Tree
 import System.Exit
 
-import Control.Monad (forM_)
-import Data.Bits (shiftR, (.&.))
 import qualified Data.IntMap as IM
 import qualified Data.IntSet as IS
-import Data.List (sort)
+import Data.List (maximumBy, sort)
+import Data.Ord (comparing)
 
 import Test.HUnit hiding (Node,Path)
+import Test.QuickCheck
 
 g0 :: Graph
 g0 = fromAdj
@@ -49,139 +51,177 @@ main = do
     then exitWith $ ExitFailure 1
     else exitWith   ExitSuccess
 
+-- | One dominator implementation: every function of the library interface
+-- that the generated tests exercise.
+data DomImpl = DomImpl
+  { implName     :: String
+  , implIdom     :: Rooted -> [(Node, Node)]
+  , implIpdom    :: Rooted -> [(Node, Node)]
+  , implDom      :: Rooted -> [(Node, Path)]
+  , implPdom     :: Rooted -> [(Node, Path)]
+  , implDomTree  :: Rooted -> Tree Node
+  , implPdomTree :: Rooted -> Tree Node
+  }
+
+domImpls :: [DomImpl]
+domImpls =
+  [ DomImpl "lt-balanced" idom ipdom dom pdom domTree pdomTree
+  , DomImpl "semi-nca"    SemiNCA.idom    SemiNCA.ipdom    SemiNCA.dom    SemiNCA.pdom    SemiNCA.domTree    SemiNCA.pdomTree
+  , DomImpl "iterative"   Iterative.idom  Iterative.ipdom  Iterative.dom  Iterative.pdom  Iterative.domTree  Iterative.pdomTree
+  ]
+
 tests :: Test
 tests =
   TestList $
-    map TestCase
-      [dom0, dom1, pdom0, pdom1, ipdom0, ipdom1, dom_t_g0, dom_t_g1, dom_pt_g0, dom_pt_g1,
-       dom_T2_g3, generated, idom_keyless, idom_unreachable, idom_root_only]
+    concatMap implTests domImpls ++
+    map TestCase [generated, generatedVariants]
 
 g0_rooted, g1_rooted :: Rooted
 g0_rooted = (1,g0)
 g1_rooted = (0,g1)
 
-dom0 = assertEqual "dom g0"
+-- | The fixed HUnit cases, run against every implementation.
+implTests :: DomImpl -> [Test]
+implTests i = map TestCase
+  [ assertEqual (n ++ " dom g0")
         [(2,[1]),(3,[1]),(4,[3,1]),(5,[4,3,1]),(6,[4,3,1]),(7,[4,3,1]),(8,[7,4,3,1]),(9,[8,7,4,3,1]),(10,[8,7,4,3,1])]
-        (dom g0_rooted)
-
-dom1 = assertEqual "dom g1"
+        (implDom i g0_rooted)
+  , assertEqual (n ++ " dom g1")
         [(1,[0]),(2,[1,0]),(3,[1,0]),(7,[1,0]),(4,[3,1,0]),(5,[4,3,1,0]),(6,[4,3,1,0])]
-        (dom g1_rooted)
-
-pdom0 = assertEqual "pdom g0"
+        (implDom i g1_rooted)
+  , assertEqual (n ++ " pdom g0")
         [(9,[1]),(8,[9,1]),(7,[8,9,1]),(4,[7,8,9,1]),(5,[7,8,9,1]),(6,[7,8,9,1]),(10,[7,8,9,1]),(3,[4,7,8,9,1]),(2,[3,4,7,8,9,1])]
-        (pdom g0_rooted)
-
-pdom1 = assertEqual "pdom g1"
+        (implPdom i g0_rooted)
+  , assertEqual (n ++ " pdom g1")
         []
-        (pdom g1_rooted)
-
--- The order of the pairs is not part of the interface.
-ipdom0 = assertEqual "ipdom g0"
-          (sort [(10,7),(8,9),(9,1),(7,8),(6,7),(5,7),(4,7),(3,4),(2,3),(1,1)])
-          (sort (ipdom g0_rooted))
-
-ipdom1 = assertEqual "ipdom g1"
-          [(0,0)]
-          (ipdom g1_rooted)
-
-dom_t_g0 = assertEqual "domTree g0"
-            (  Node {rootLabel = 1, subForest = [Node {rootLabel = 2, subForest = []},Node {rootLabel = 3, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []},Node {rootLabel = 7, subForest = [Node {rootLabel = 8, subForest = [Node {rootLabel = 9, subForest = []},Node {rootLabel = 10, subForest = []}]}]}]}]}]}  )
-            (domTree g0_rooted)
-
-dom_t_g1 = assertEqual "domTree g1"
-            (  Node {rootLabel = 0, subForest = [Node {rootLabel = 1, subForest = [Node {rootLabel = 2, subForest = []},Node {rootLabel = 3, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []}]}]}, Node {rootLabel = 7, subForest = []}]}]}  )
-            (domTree g1_rooted)
-
-dom_pt_g0 = assertEqual "pdomTree g0"
-              (  Node {rootLabel = 1, subForest = [Node {rootLabel = 9, subForest = [Node {rootLabel = 8, subForest = [Node {rootLabel = 7, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 3, subForest = [Node {rootLabel = 2, subForest = []}]}]},Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []},Node {rootLabel = 10, subForest = []}]}]}]}]}  )
-              (pdomTree g0_rooted)
-
-dom_pt_g1 = assertEqual "pdomTree g1"
-              (  Node {rootLabel = 0, subForest = []}  )
-              (pdomTree g1_rooted)
+        (implPdom i g1_rooted)
+  -- No guaranteed order, so we sort before comparing.
+  , assertEqual (n ++ " ipdom g0")
+        (sort [(10,7),(8,9),(9,1),(7,8),(6,7),(5,7),(4,7),(3,4),(2,3),(1,1)])
+        (sort (implIpdom i g0_rooted))
+  , assertEqual (n ++ " ipdom g1")
+        [(0,0)]
+        (implIpdom i g1_rooted)
+  , assertEqual (n ++ " domTree g0")
+        (  Node {rootLabel = 1, subForest = [Node {rootLabel = 2, subForest = []},Node {rootLabel = 3, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []},Node {rootLabel = 7, subForest = [Node {rootLabel = 8, subForest = [Node {rootLabel = 9, subForest = []},Node {rootLabel = 10, subForest = []}]}]}]}]}]}  )
+        (implDomTree i g0_rooted)
+  , assertEqual (n ++ " domTree g1")
+        (  Node {rootLabel = 0, subForest = [Node {rootLabel = 1, subForest = [Node {rootLabel = 2, subForest = []},Node {rootLabel = 3, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []}]}]}, Node {rootLabel = 7, subForest = []}]}]}  )
+        (implDomTree i g1_rooted)
+  , assertEqual (n ++ " pdomTree g0")
+        (  Node {rootLabel = 1, subForest = [Node {rootLabel = 9, subForest = [Node {rootLabel = 8, subForest = [Node {rootLabel = 7, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 3, subForest = [Node {rootLabel = 2, subForest = []}]}]},Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []},Node {rootLabel = 10, subForest = []}]}]}]}]}  )
+        (implPdomTree i g0_rooted)
+  , assertEqual (n ++ " pdomTree g1")
+        (  Node {rootLabel = 0, subForest = []}  )
+        (implPdomTree i g1_rooted)
+  , assertEqual (n ++ " dom #2 g3")
+        [(99,[0])]
+        (filter (\x -> fst x == 99) (implDom i g3))
+  -- Nodes not listed as vertices, but only as successors.
+  , assertEqual (n ++ " idom keyless")
+        [(1,1),(2,1),(3,1),(4,2)]
+        (sort (implIdom i (1, fromEdges [(1,2),(1,3),(2,4)])))
+  -- Nodes unreachable from the root can't dominate anything.
+  , assertEqual (n ++ " idom unreachable")
+        [(1,1),(2,1)]
+        (sort (implIdom i (1, fromAdj [(1,[2]),(2,[]),(3,[2]),(4,[3,1])])))
+  , assertEqual (n ++ " idom root only")
+        [(7,7)]
+        (implIdom i (7, fromAdj []))
+  ]
+  where n = implName i
 
 g3_edges :: Graph
 g3_edges = fromAdj [(0,[3,6]), (3,[8,9]), (6,[99]), (8,[11]), (9,[16]), (11,[99]), (12,[99]), (13,[99]), (16,[12,13]), (99,[])]
 g3 :: (Int, Graph)
 g3 = (0 :: Int, g3_edges)
 
-dom_T2_g3 :: Assertion
-dom_T2_g3 = assertEqual "dom #2"
-              [(99,[0])]
-              ( filter (\x -> fst x == 99) $ dom g3)
-
--- A successor need not have a key in the map: it is a node without
--- successors.
-idom_keyless :: Assertion
-idom_keyless = assertEqual "idom, successors without keys"
-                [(1,1),(2,1),(3,1),(4,2)]
-                (sort (idom (1, fromEdges [(1,2),(1,3),(2,4)])))
-
--- Nodes the root does not reach are left out, also when they have edges
--- into the part it reaches.
-idom_unreachable :: Assertion
-idom_unreachable = assertEqual "idom, unreachable nodes"
-                    [(1,1),(2,1)]
-                    (sort (idom (1, fromAdj [(1,[2]),(2,[]),(3,[2]),(4,[3,1])])))
-
-idom_root_only :: Assertion
-idom_root_only = assertEqual "idom, root without a key" [(7,7)] (idom (7, fromAdj []))
-
 -----------------------------------------------------------------------------
 -- Generated graphs, compared with a naive computation.
 
--- | Dominators and post-dominators of 'generatedCount' generated graphs
--- agree with 'naive'.
+-- | Test generated graphs bs checking implementations vs naive impl.
 generated :: Assertion
-generated = forM_ [1 .. generatedCount] $ \k -> do
-  let rg@(r, g) = genGraph k
-      rest = sort . filter ((/= r) . fst)
-      name what = what ++ " of generated graph " ++ show k ++ ": " ++ show (r, toAdj g)
-  assertEqual (name "idom") (naive rg) (rest (idom rg))
-  assertEqual (name "ipdom") (naive (r, reversed g)) (rest (ipdom rg))
-  assertEqual (name "domTree") (naive rg) (sort (parents (domTree rg)))
-  assertEqual (name "pdomTree") (naive (r, reversed g)) (sort (parents (pdomTree rg)))
+generated = do
+  res <- quickCheckWithResult args prop_naive
+  assertBool ("generated graphs:\n" ++ output res) (isSuccess res)
+  where
+    args = stdArgs { maxSuccess = generatedCount
+                   , chatty = False }
+
+prop_naive :: TestGraph -> Property
+prop_naive (TestGraph rg@(r, g)) = conjoin
+  [ counterexample "idom" (naive rg === rest (idom rg))
+  , counterexample "ipdom" (naive (r, reversed g) === rest (ipdom rg))
+  , counterexample "domTree" (naive rg === sort (parents (domTree rg)))
+  , counterexample "pdomTree" (naive (r, reversed g) === sort (parents (pdomTree rg)))
+  ]
+  where
+    rest = sort . filter ((/= r) . fst)
+
+-- | All implementations agree with 'naive'.
+generatedVariants :: Assertion
+generatedVariants = do
+  res <- quickCheckWithResult args prop_variants
+  assertBool ("generated graphs, variants:\n" ++ output res) (isSuccess res)
+  where
+    args = stdArgs { maxSuccess = generatedCount
+                   , chatty = False }
+
+prop_variants :: TestGraph -> Property
+prop_variants (TestGraph rg@(r, g)) = conjoin $ concat
+  [ [ counterexample (implName i ++ " idom")     (naive rg === rest (implIdom i rg))
+    , counterexample (implName i ++ " ipdom")    (naive (r, reversed g) === rest (implIpdom i rg))
+    , counterexample (implName i ++ " dom")      (naiveDom rg === sort (implDom i rg))
+    , counterexample (implName i ++ " pdom")     (naiveDom (r, reversed g) === sort (implPdom i rg))
+    , counterexample (implName i ++ " domTree")  (naive rg === sort (parents (implDomTree i rg)))
+    , counterexample (implName i ++ " pdomTree") (naive (r, reversed g) === sort (parents (implPdomTree i rg)))
+    ]
+  | i <- domImpls ]
+  where
+    -- The dom-lt implementation gives root as the dominator, while naive filters root, so we filter here too ...
+    rest = sort . filter ((/= r) . fst)
 
 generatedCount :: Int
 generatedCount = 3000
 
--- | Pseudo-random numbers below 2^30 from a seed. Written out here so that
--- the test suite needs no further package.
-rands :: Int -> [Int]
-rands = map (\s -> (s `shiftR` 33) .&. 0x3fffffff) . drop 1
-      . iterate (\s -> s * 6364136223846793005 + 1442695040888963407)
+-- | A rooted graph for QuickCheck.
+newtype TestGraph = TestGraph Rooted
 
--- | The k-th generated graph: up to 24 nodes.
+instance Show TestGraph where
+  show (TestGraph (r, g)) = show (r, toAdj g)
+
+instance Arbitrary TestGraph where
+  arbitrary = TestGraph <$> genGraph
+  shrink (TestGraph (r, g)) = map TestGraph $
+       -- Drop a node other than the root, with the edges into it.
+       [ (r, IS.delete v <$> IM.delete v g) | v <- IM.keys g, v /= r ]
+       -- Drop a single edge.
+    ++ [ (r, IM.adjust (IS.delete w) v g) | (v, ws) <- IM.toList g, w <- IS.toList ws ]
+
+-- | A graph of up to 40 nodes.
 --
--- Three shapes: random edges only (part of the graph is unreachable), a
--- spanning tree plus random edges (everything is reachable, as in a control
--- flow graph), and a star plus random edges. The nodes are named 0..n-1,
--- 1..n, or with gaps between the names. Every second graph has no keys for
--- the nodes without successors.
-genGraph :: Int -> Rooted
-genGraph k = case rands k of
-  a : b : c : d : e : f : h : rs ->
-    let n = 1 + a `mod` 24
-        m = c `mod` (3 * n + 1)
-        (ts, rs') = splitAt (n - 1) rs
-        tree = case b `mod` 3 of
-          0 -> []
-          1 -> [ (t `mod` i, i) | (t, i) <- zip ts [1 ..] ]
-          _ -> [ (0, i) | i <- [1 .. n - 1] ]
-        extra = take m (pairs (map (`mod` n) rs'))
-        rename = case d `mod` 3 of
-          0 -> id
-          1 -> (+ 1)
-          _ -> \v -> v * (2 + e `mod` 6) + f `mod` 1000
-        g = IM.fromListWith IS.union
-              (  [ (rename v, IS.empty) | v <- [0 .. n - 1] ]
-              ++ [ (rename v, IS.singleton (rename w)) | (v, w) <- tree ++ extra ])
-    in (rename 0, if even h then g else IM.filter (not . IS.null) g)
-  _ -> error "genGraph: rands is infinite"
-  where
-    pairs (x : y : zs) = (x, y) : pairs zs
-    pairs _ = []
+-- Use a spanning tree, star, or unconnected nodes and then add random edges.
+genGraph :: Gen Rooted
+genGraph = do
+  n <- choose (1, 40)
+  let node = choose (0, n - 1)
+  tree <- oneof
+    [ pure []
+    -- spanning tree
+    , mapM (\i -> flip (,) i <$> choose (0, i - 1)) [1 .. n - 1]
+    -- tree
+    , pure [ (0, i) | i <- [1 .. n - 1] ]
+    ]
+  extra <- resize (3 * n) (listOf ((,) <$> node <*> node))
+  k <- choose (1, 3)
+  o <- choose (0, 2)
+  keyless <- arbitrary
+  let rename v = k * v + o
+      g = fromEdges [ (rename v, rename w) | (v, w) <- tree ++ extra ]
+      nodes = IM.fromList [ (rename v, IS.empty) | v <- [0 .. n - 1] ]
+  -- We test graphs that list their nodes explicitly and those only giving them
+  -- implicitly via edges.
+  return (rename 0, if keyless then g else IM.unionWith IS.union g nodes)
 
 -- | The graph with every edge turned around.
 reversed :: Graph -> Graph
@@ -190,63 +230,38 @@ reversed g = IM.fromListWith IS.union
   ++ [ (w, IS.singleton v) | (v, ws) <- IM.toList g, w <- IS.toList ws ])
 
 -- | Immediate dominators of the nodes reachable from the root, the root
--- left out, sorted. Computed by iterating the dominator sets to their fixed
--- point; slow, and simple enough to be trusted.
+-- left out, sorted. Straight from the definition: @d@ dominates @v@ when
+-- @v@ can no longer be reached from the root once @d@ is removed.
+--
+-- Used as a trivial baselone for correctness.
+-- simple enough to be trusted.
 naive :: Rooted -> [(Node, Node)]
 naive (r, g) = [ (v, idomOf v) | v <- IS.toList reach, v /= r ]
   where
-    succs v = IM.findWithDefault IS.empty v g
-    reach = go IS.empty [r]
-    go s [] = s
-    go s (x : xs)
-      | IS.member x s = go s xs
-      | otherwise = go (IS.insert x s) (IS.toList (succs x) ++ xs)
-    preds v = [ u | u <- IS.toList reach, IS.member v (succs u) ]
-    start = IM.fromList
-      [ (v, if v == r then IS.singleton r else reach) | v <- IS.toList reach ]
-    step d = IM.mapWithKey
-      (\v s -> if v == r then s
-               else IS.insert v (foldr1 IS.intersection [ d IM.! u | u <- preds v ]))
-      d
-    fixed d = let d' = step d in if d' == d then d else fixed d'
-    doms = fixed start
-    -- The strict dominators of v form a chain; the immediate one is the
-    -- one that all the others dominate.
-    idomOf v =
-      let sd = IS.delete v (doms IM.! v)
-      in case [ u | u <- IS.toList sd, IS.size (doms IM.! u) == IS.size sd ] of
-           u : _ -> u
-           [] -> error ("naive: no immediate dominator for " ++ show v)
+    reach = reachableWithout (const False)
+    -- Reachable from the root without passing through a blocked node.
+    reachableWithout blocked = go IS.empty [r]
+      where
+        go seen [] = seen
+        go seen (v : vs)
+          | blocked v || IS.member v seen = go seen vs
+          | otherwise = go (IS.insert v seen) (IS.toList (IM.findWithDefault IS.empty v g) ++ vs)
+    reachWithout = IM.fromSet (\d -> reachableWithout (== d)) reach
+    strictDoms = IM.fromSet
+      (\v -> IS.filter (\d -> d /= v && not (IS.member v (reachWithout IM.! d))) reach)
+      reach
+    -- The strict dominators of v form a chain from the root down to v. The
+    -- immediate one is the lowest, the one with the most strict dominators.
+    idomOf v = maximumBy (comparing (IS.size . (strictDoms IM.!))) (IS.toList (strictDoms IM.! v))
 
--- applyDomFunctions :: Rooted
---                   -> ([(Node, Path)], [(Node, Path)], [(Node, Node)], [(Node, Node)], Tree Node, Tree Node)
--- applyDomFunctions g = (dom g, pdom g, idom g, ipdom g, domTree g, pdomTree g)
+-- | Dominator paths straight from 'naive': follow the idom chain up to the root.
+naiveDom :: Rooted -> [(Node, Path)]
+naiveDom rg@(r, _) = [ (v, go v) | (v, _) <- (r, r) : naive rg, v /= r ]
+  where
+    go v = case lookup v ((r, r) : naive rg) of
+      Just d | d /= v -> d : go d
+      _               -> []
 
--- g0_expected :: ([(Node, Path)], [(Node, Path)], [(Node, Node)], [(Node, Node)], Tree Node, Tree Node)
--- g0_expected = (
---   [(2,[1]),(3,[1]),(4,[3,1]),(5,[4,3,1]),(6,[4,3,1]),(7,[4,3,1]),(8,[7,4,3,1]),(9,[8,7,4,3,1]),(10,[8,7,4,3,1])],
---   [(9,[1]),(8,[9,1]),(7,[8,9,1]),(4,[7,8,9,1]),(5,[7,8,9,1]),(6,[7,8,9,1]),(10,[7,8,9,1]),(3,[4,7,8,9,1]),(2,[3,4,7,8,9,1])],
---   [(10,8),(7,4),(9,8),(1,1),(8,7),(3,1),(4,3),(6,4),(5,4),(2,1)],
---   [(10,7),(8,9),(9,1),(7,8),(6,7),(5,7),(4,7),(3,4),(2,3),(1,1)],
-  -- Node {rootLabel = 1, subForest = [Node {rootLabel = 2, subForest = []},Node {rootLabel = 3, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []},Node {rootLabel = 7, subForest = [Node {rootLabel = 8, subForest = [Node {rootLabel = 9, subForest = []},Node {rootLabel = 10, subForest = []}]}]}]}]}]},
-  -- Node {rootLabel = 1, subForest = [Node {rootLabel = 9, subForest = [Node {rootLabel = 8, subForest = [Node {rootLabel = 7, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 3, subForest = [Node {rootLabel = 2, subForest = []}]}]},Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []},Node {rootLabel = 10, subForest = []}]}]}]}]}
---   )
-
--- g1_expected :: ([(Node, Path)], [(Node, Path)], [(Node, Node)], [(Node, Node)], Tree Node, Tree Node)
--- g1_expected = (
-    -- [(1,[0]),(2,[1,0]),(3,[1,0]),(7,[1,0]),(4,[3,1,0]),(5,[4,3,1,0]),(6,[4,3,1,0])],
-    -- [],
-    -- [(7,1),(6,4),(4,3),(5,4),(3,1),(2,1),(1,0),(0,0)],[(0,0)],
-    -- Node {rootLabel = 0, subForest = [Node {rootLabel = 1, subForest = [Node {rootLabel = 2, subForest = []},Node {rootLabel = 3, subForest = [Node {rootLabel = 4, subForest = [Node {rootLabel = 5, subForest = []},Node {rootLabel = 6, subForest = []}]}]},
-    -- Node {rootLabel = 7, subForest = []}]}]},Node {rootLabel = 0, subForest = []})
-
--- main :: IO ()
--- main = do
---     let g0_result = applyDomFunctions (1,g0)
---     let g1_result = applyDomFunctions (0,g1)
---     if g0_result == g0_expected && g1_result == g1_expected
---         then exitWith ExitSuccess
---         else exitWith $ ExitFailure 1
 
 
 

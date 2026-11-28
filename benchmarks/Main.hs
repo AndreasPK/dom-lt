@@ -1,6 +1,8 @@
 module Main(main) where
 
 import Data.Graph.Dom
+import qualified Data.Graph.Dom.SemiNCA as SemiNCA
+import qualified Data.Graph.Dom.CHKIterative as Iterative
 import Control.DeepSeq
 import Criterion.Main
 import Data.Array (Array, elems)
@@ -47,12 +49,20 @@ g_star = star 20000
 cfgFile :: FilePath
 cfgFile = "benchmarks/ghc_cfgs.gz"
 
--- idom and dom on every graph of a group once.
+-- idom of every algorithm on every graph of a group once.
 ghcCfgGroup :: String -> Array Int Rooted -> Benchmark
 ghcCfgGroup name gs =
-    bgroup name [ bench "idom" $ nf (map idom . elems) gs
-                , bench "dom"  $ nf (map dom  . elems) gs
-                ]
+    bgroup name [ bench (v ++ " idom") $ nf (map f . elems) gs | (v, f) <- variants ]
+
+-- idom of every algorithm on every graph of a group.
+variants :: [(String, Rooted -> [(Node,Node)])]
+variants = [ ("lt-balanced", idom)
+           , ("semi-nca",    SemiNCA.idom)
+           , ("iterative",   Iterative.idom) ]
+
+algoGroup :: String -> [Rooted] -> Benchmark
+algoGroup name gs =
+    bgroup name [ bench v $ nf (map f) gs | (v, f) <- variants ]
 
 -- Our benchmark harness.
 main :: IO ()
@@ -86,5 +96,6 @@ main = do
             ],
         ghcCfgGroup "ghc-lower-80"  g_ghc_lower_80,
         ghcCfgGroup "ghc-80-to-95"  g_ghc_80_to_95,
-        ghcCfgGroup "ghc-95-to-100" g_ghc_95_to_100
+        ghcCfgGroup "ghc-95-to-100" g_ghc_95_to_100,
+        bgroup "algo" [ algoGroup "star-20000" [g_star] ]
         ]

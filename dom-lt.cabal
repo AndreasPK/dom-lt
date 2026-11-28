@@ -1,5 +1,5 @@
 name:               dom-lt
-version:            0.2.4
+version:            0.3.0
 cabal-version:      >= 1.10
 build-type:         Simple
 license:            BSD3
@@ -10,9 +10,13 @@ copyright:          (c) Matt Morrow, 2009
 maintainer:         Andreas Klebinger <klebinger.andreas@gmx.at>
 bug-reports:        https://github.com/AndreasPK/dom-lt/issues
 stability:          stable
-synopsis:           The Lengauer-Tarjan graph dominators algorithm.
+synopsis:           The Lengauer-Tarjan and other graph dominator algorithms.
 description:
-    The Lengauer-Tarjan graph dominators algorithm.
+    Contains implementations on multiple dominator implementations:
+
+    * The Lengauer-Tarjan graph dominators algorithm: Good worst case, slightly slower.
+    * CHK-Iterative: Faster on likely graphs occuring on compilers.
+    * The SEMI-NCA dominator algorithm: Used by LLVM and typically the fastest one.
 
     Included are ways to compute domination and post-domination relationships.
 
@@ -49,7 +53,9 @@ library
     , containers >= 0.6 && < 0.9
   exposed-modules:
     Data.Graph.Dom,
-    Data.Graph.Dom.Internal
+    Data.Graph.Dom.Internal,
+    Data.Graph.Dom.SemiNCA,
+    Data.Graph.Dom.CHKIterative
 
 test-suite dom-lt-tests
   Default-Language: Haskell2010
@@ -63,6 +69,7 @@ test-suite dom-lt-tests
     , dom-lt
     , containers
     , HUnit                       >=1.3   && <1.7
+    , QuickCheck                  >=2.10  && <2.20
 
   default-extensions:
   Ghc-Options: -Wall -Wno-error=unused-packages
