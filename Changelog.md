@@ -1,17 +1,9 @@
-## Unreleased
+## Changes in version 0.3
 
- - Performance: on GHC's control flow graphs `idom` takes about 0.3 of the
-   time it took before, `dom` 0.35 to 0.4. The nodes are numbered by one
-   depth-first search instead of prune, rename and reverse passes, the
-   bucket of a node is taken and cleared in one step, and the internal
-   state monad uses the one-shot trick.
- - Fixed: a graph in which a successor has no key in the map (as
-   `fromEdges` builds them) made the algorithm write past its arrays.
-   Such a successor is now a node without successors.
- - The order of the pairs returned by `idom` and `ipdom` changed. It was
-   and is not specified.
- - The successor sets of nodes the root does not reach are no longer
-   evaluated.
+  - Fixed: A graph with a node that only appears as successor in an edge could
+    cause an out of bounds write.
+  - The lt dominator analysis was heavily optimized, resulting in speedups of 3-5x.
+  - The order in which results are returned for `idom` and `ipdom` changed.
 
 ## Changes in version 0.2.4
 
