@@ -12,10 +12,10 @@ bug-reports:        https://github.com/AndreasPK/dom-lt/issues
 stability:          stable
 synopsis:           The Lengauer-Tarjan and other graph dominator algorithms.
 description:
-    Contains implementations on multiple dominator implementations:
+    Contains implementations of multiple dominator algorithms:
 
     * The Lengauer-Tarjan graph dominators algorithm: Good worst case, slightly slower.
-    * CHK-Iterative: Faster on likely graphs occuring on compilers.
+    * CHK-Iterative: Faster on likely graphs occurring in compilers.
     * The SEMI-NCA dominator algorithm: Used by LLVM and typically the fastest one.
 
     Included are ways to compute domination and post-domination relationships.

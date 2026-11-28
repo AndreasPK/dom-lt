@@ -152,7 +152,7 @@ data DFS = DFS
 -- * Number the nodes reachable from the root in depth-first preorder
 -- * Create a spanning tree by recording the node through which a node
 --   was reached first.
--- * DFS implicitly disards unreachable nodes
+-- * DFS implicitly discards unreachable nodes
 --
 -- We start nodes at index 1, as 0 is used as a placeholder later on.
 dfsNum :: Rooted -> DFS

@@ -12,8 +12,8 @@ Has the best upper bound, but graphs rarely hit the worst case, making it typica
 
 ## CHK-Iterative/SemiNCA dominator algorithm
 
-Worse upper bound but significantly faster for "normal" graphs,
-up to 2x faster is not rare!
+Worse upper bound but significantly faster for "normal" graphs.
+Usually around 2x faster for common graph shapes!
 
 The SEMI-NCA dominator algorithm is used by LLVM and typically the fastest one.
 

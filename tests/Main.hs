@@ -139,7 +139,7 @@ g3 = (0 :: Int, g3_edges)
 -----------------------------------------------------------------------------
 -- Generated graphs, compared with a naive computation.
 
--- | Test generated graphs bs checking implementations vs naive impl.
+-- | Test generated graphs by checking implementations vs naive impl.
 generated :: Assertion
 generated = do
   res <- quickCheckWithResult args prop_naive
@@ -233,7 +233,7 @@ reversed g = IM.fromListWith IS.union
 -- left out, sorted. Straight from the definition: @d@ dominates @v@ when
 -- @v@ can no longer be reached from the root once @d@ is removed.
 --
--- Used as a trivial baselone for correctness.
+-- Used as a trivial baseline for correctness.
 -- simple enough to be trusted.
 naive :: Rooted -> [(Node, Node)]
 naive (r, g) = [ (v, idomOf v) | v <- IS.toList reach, v /= r ]
