@@ -134,7 +134,7 @@ type Dom s a = S s (Env s) a
 -- with 1 being the root and 0 as "no node".
 -- 'rnE' maps these numbers back to the caller's nodes.
 data Env s = Env
-  -- | Buckets as a cursor variant.
+  -- Buckets as a cursor variant. (Plain comment: a `-- |` here breaks GHC 8.10 -haddock.)
   --   head[z] = v_0 /= 0  =>  v_0 is the first node in bucket z
   --   head[z] = 0         =>  bucket z is empty
   --   next[v_i] = v_j /= 0 =>  v_j is the node after v_i in v_i's bucket
